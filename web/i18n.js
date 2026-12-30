@@ -135,7 +135,7 @@ const UI_TEXT = {
   "復元専用の現在位置": ["Current bonus position", "復原專用的目前位置"],
   "スキル専用の現在位置": ["Current skill position", "技能專用的目前位置"],
   "復元ボーナスを1回抽選すると、このカウンターだけが1つ進みます。": ["Each bonus roll advances only this counter by one.", "每抽選一次復原加成，只有此計數器會前進1。"],
-  "スキルを1回再付与すると、このカウンターだけが1つ進みます。": ["Each skill reset advances only this counter by one.", "每重新附加一次技能，只有此計數器會前進1。"],
+  "加工屋で「巨戟アーティア武器への強化」を行うと、初めてスキルが付くときにスキルカウンターが1つ進みます。その後も「スキルの再付与」1回につき1つ進みます。どちらも復元ボーナスカウンターは進みません。": ["When you upgrade an Artian weapon to a Gogma Artian weapon at the Smithy, the initial skill roll advances the Skill Counter by one. Each subsequent skill reset advances it by one more. Neither action advances the Reinforcement Bonus Counter.", "在加工屋將機械武器強化為巨戟機械武器時，首次附加技能會讓技能計數器前進1。之後每重新附加一次技能，也會前進1。這兩種操作都不會推進復原加成計數器。"],
   "復元ボーナスカウンターが進む例": ["Example of the bonus counter advancing", "復原加成計數器前進的範例"],
   "スキルカウンターが進む例": ["Example of the skill counter advancing", "技能計數器前進的範例"],
   "抽選前": ["Before rolling", "抽選前"],
