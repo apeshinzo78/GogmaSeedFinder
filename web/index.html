@@ -85,6 +85,7 @@
         </details>
         <details class="state-code-details">
           <summary>セーブ状態コードで引き継ぐ</summary>
+          <p>希望条件と登録武器はこのブラウザに自動保存されます。状態コードには含まれません。</p>
           <p>
             状態コードは基準seedと特定済みカウンターをまとめた、このツール専用の引き継ぎコードです。
           </p>
@@ -265,7 +266,7 @@
           </section>
           <div class="section-heading observations-heading">
             <div><p class="step">OBSERVATIONS</p><h2>連続した復元ボーナス結果</h2></div>
-            <p class="heading-note">1回につき5枠（狭い画面では上から1〜5枠）</p>
+            <p class="heading-note">ゲーム内の上から順に、横並びなら左から、縦並びなら上から入力します。</p>
           </div>
           <div id="observation-rows" class="observation-rows"></div>
           <div class="observation-controls">
@@ -279,6 +280,7 @@
           <div class="section-heading"><div><p class="step">RESULT</p><h2>検索結果</h2></div><p id="status-text" class="status-pill">待機中</p></div>
           <div class="progress-track" aria-hidden="true"><div id="progress-bar" class="progress-bar"></div></div>
           <div class="metrics">
+            <div><span>残り時間の目安</span><strong id="remaining-value">—</strong></div>
             <div><span>進捗</span><strong id="progress-value">0.00%</strong></div><div><span>確認seed</span><strong id="checked-value">0</strong></div><div><span>経過時間</span><strong id="elapsed-value">0.0秒</strong></div><div><span>候補</span><strong id="candidate-value">0</strong></div>
           </div>
           <div id="empty-result" class="empty-result">入力を確認して検索を開始してください。</div><ol id="candidate-list" class="candidate-list"></ol>

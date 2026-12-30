@@ -126,6 +126,7 @@ const SKILL_COUNTER_GATE = 54;
 const MAX_REGISTERED_TARGETS = WEAPON_TYPES.length * ATTRIBUTES.length;
 const LARGE_REGISTERED_TARGET_COUNT = 16;
 const STORAGE_KEY = "gogma-seed-finder-state-v1";
+const forecastLimitMessage = "10,000回先まで一致なし。それより先は未検索です。希望条件を見直してください。";
 
 const SAMPLE_OBSERVATIONS = [
   [11, 12, 15, 14, 11],
@@ -163,6 +164,7 @@ const progressBar = document.querySelector("#progress-bar");
 const progressValue = document.querySelector("#progress-value");
 const checkedValue = document.querySelector("#checked-value");
 const elapsedValue = document.querySelector("#elapsed-value");
+const remainingValue = document.querySelector("#remaining-value");
 const candidateValue = document.querySelector("#candidate-value");
 const emptyResult = document.querySelector("#empty-result");
 const candidateList = document.querySelector("#candidate-list");
@@ -361,13 +363,33 @@ let saveState = persistedAppState.saveState;
 let comparisonTargets = persistedAppState.targets;
 let bonusPrediction = persistedAppState.bonusPrediction;
 let artianBaseState = persistedAppState.artianBaseState;
-renderObservationRows(SAMPLE_OBSERVATIONS);
+const preferenceControls = [
+  predictionWeaponSelect, predictionAttributeSelect, predictionCountInput,
+  predictionIgnoreTier, predictionMatchesOnly, comparisonCountInput,
+  bonusExFilterEnabled, bonusExFilterCountSelect, skillPredictionCountInput,
+  skillHighlightEnabled, skillFilterEnabled, skillFilterGroupSelect, skillFilterOperatorSelect,
+  artianBaseWeaponSelect, artianBaseAttributeSelect, artianBaseCountInput, artianFilterEnabled,
+];
+const preferences = persistedAppState.preferences ?? {};
+for (const control of preferenceControls) {
+  const value = preferences[control.id];
+  if (control.type === "checkbox") {
+    if (typeof value === "boolean") control.checked = value;
+  } else if (control.type === "number") {
+    if (Number.isSafeInteger(value) && value >= 1 && value <= 10_000) control.value = String(value);
+  } else if ([...control.options].some(option => option.value === value)) {
+    control.value = value;
+  }
+}
+if (Array.isArray(preferences.series)) renderSkillFilterSeriesOptions(new Set(preferences.series));
+syncArtianAttributeControl();
+renderObservationRows(Array(6).fill(null));
 renderSkillObservationRows(Array.from({ length: 4 }, () => null));
 renderArtianObservationRows(Array.from({ length: 3 }, () => null));
 updateBonusPoolNote();
 updateCounterRangeSummary();
-renderPredictionFilters();
-renderArtianBaseFilters();
+renderPredictionFilters(preferences.bonuses ?? []);
+renderArtianBaseFilters(preferences.artian ?? []);
 updatePredictionPoolNote();
 
 let activeWorkers = [];
@@ -378,6 +400,7 @@ let startedAt = 0;
 let elapsedTimer = null;
 let cancelled = false;
 let lastSearchConfig = null;
+let candidateSearchConfig = null;
 let selectedCandidate = null;
 let predictionRolls = [];
 let predictionWasmReady = null;
@@ -530,6 +553,7 @@ form.addEventListener("submit", (event) => {
   try {
     beginSearch(readConfig());
   } catch (error) {
+    if (elapsedTimer !== null) return finishWithError(error.message);
     showError(error instanceof Error ? error.message : String(error));
   }
 });
@@ -728,6 +752,11 @@ artianFilterGrid.addEventListener("change", () => {
   resetTablePage("artianBase");
   renderArtianBaseTable();
 });
+
+for (const control of [...preferenceControls, predictionFilters, skillFilterSeriesOptions,
+  artianFilterGrid, artianSearchWeaponSelect, artianSearchAttributeSelect]) {
+  control.addEventListener("change", persistAppState);
+}
 
 function readConfig() {
   const weaponType = readInteger("weapon-type", "武器種", 0, 13);
@@ -929,7 +958,9 @@ function loadPersistedAppState() {
       counters,
       sources,
     };
-    return { saveState: normalizedState, targets, bonusPrediction, artianBaseState };
+    const preferences = saved?.preferences;
+    return { saveState: normalizedState, targets, bonusPrediction, artianBaseState,
+      preferences: preferences && typeof preferences === "object" && !Array.isArray(preferences) ? preferences : {} };
   } catch {
     return {
       saveState: emptyState,
@@ -940,11 +971,29 @@ function loadPersistedAppState() {
   }
 }
 
+function snapshotPreferences() {
+  const result = {
+    series: [...selectedSkillFilter().seriesIndices],
+    bonuses: snapshotPredictionFilters(),
+    artian: snapshotArtianBaseFilters(),
+  };
+  for (const control of preferenceControls) {
+    if (control.type === "number") {
+      if (control.value && control.validity.valid) preferences[control.id] = Number(control.value);
+      result[control.id] = preferences[control.id];
+    } else {
+      result[control.id] = control.type === "checkbox" ? control.checked : control.value;
+    }
+  }
+  return result;
+}
+
 function persistAppState() {
   try {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ saveState, targets: comparisonTargets, bonusPrediction, artianBaseState }),
+      JSON.stringify({ saveState, targets: comparisonTargets, bonusPrediction, artianBaseState,
+        preferences: snapshotPreferences() }),
     );
   } catch {
     // The app remains usable when storage is unavailable.
@@ -1215,16 +1264,16 @@ function currentStateCode() {
   );
 }
 
-function setStateFromBonus(baseSeed, bonusCounter, source, clearSkill = false) {
+function setStateFromBonus(baseSeed, bonusCounter, source) {
   const baseChanged = saveState.baseSeed !== null && saveState.baseSeed !== baseSeed;
   saveState = {
     ...saveState,
     baseSeed,
     bonusCounter,
-    skillCounter: baseChanged || clearSkill ? null : saveState.skillCounter,
+    skillCounter: baseChanged ? null : saveState.skillCounter,
     baseSource: source,
     bonusSource: source,
-    skillSource: baseChanged || clearSkill ? null : saveState.skillSource,
+    skillSource: baseChanged ? null : saveState.skillSource,
   };
   renderSaveState();
 }
@@ -1394,7 +1443,8 @@ async function openContinuationCode() {
   try {
     const parsedState = parseContinuationCode(continuationCodeInput.value);
     const candidate = { seed: parsedState.seed, counter: parsedState.counter };
-    stopWorkers();
+    if (activeWorkers.length) finishCancelled();
+    hideError();
     resetResults();
     lastSearchConfig = {
       weaponType: Number(weaponSelect.value),
@@ -1411,6 +1461,7 @@ async function openContinuationCode() {
       skillSource: parsedState.skillCounter === null ? null : "状態コード",
     };
     renderSaveState();
+    candidateSearchConfig = lastSearchConfig;
     foundCandidates.set(candidateKey(candidate), candidate);
     statusText.textContent = "状態コード読込";
     statusText.className = "status-pill complete";
@@ -1426,7 +1477,7 @@ async function openContinuationCode() {
       });
     }
     renderComparisonTargets();
-    renderPredictionFilters();
+    renderPredictionFilters(snapshotPredictionFilters());
     predictionPanel.hidden = false;
     showSavedCounters([
       savedCounterMessage("復元ボーナスカウンター", parsedState.counter),
@@ -1757,11 +1808,11 @@ function beginSearch(config) {
   stopWorkers();
   hideError();
   resetResults();
-  lastSearchConfig = config;
+  candidateSearchConfig = config;
   cancelled = false;
   startedAt = performance.now();
   completedWorkers = 0;
-  workerProgress = Array(config.workerCount).fill(null).map(() => ({ checked: 0, total: 0 }));
+  workerProgress = Array(config.workerCount).fill(0);
 
   setRunning(true);
   statusText.textContent = "探索中";
@@ -1781,8 +1832,12 @@ function beginSearch(config) {
     cursor = partitionEnd + 1;
 
     const worker = new Worker(new URL("./search-worker.js", import.meta.url), { type: "module" });
-    worker.addEventListener("message", handleWorkerMessage);
-    worker.addEventListener("error", (event) => finishWithError(event.message));
+    worker.addEventListener("message", event => {
+      if (activeWorkers[workerId] === worker) handleWorkerMessage(event);
+    });
+    worker.addEventListener("error", event => {
+      if (activeWorkers[workerId] === worker) finishWithError(event.message);
+    });
     activeWorkers.push(worker);
     worker.postMessage({
       type: "start",
@@ -1799,7 +1854,7 @@ function beginSearch(config) {
 function handleWorkerMessage({ data }) {
   if (cancelled) return;
   if (data.type === "progress") {
-    workerProgress[data.workerId] = { checked: data.checked, total: data.total };
+    workerProgress[data.workerId] = data.checked;
     recordCandidates(data.pairs);
     updateProgress();
     return;
@@ -1852,8 +1907,14 @@ function candidateKey(candidate) {
 }
 
 function updateProgress() {
-  const checked = workerProgress.reduce((sum, worker) => sum + worker.checked, 0);
-  const total = workerProgress.reduce((sum, worker) => sum + worker.total, 0);
+  const checked = workerProgress.reduce((sum, count) => sum + count, 0);
+  const total = candidateSearchConfig.seedEnd - candidateSearchConfig.seedStart + 1;
+  const seconds = (performance.now() - startedAt) / 1000;
+  const remaining = checked > 0 ? Math.ceil(seconds * (total - checked) / checked) : 0;
+  const hours = Math.floor(remaining / 3600);
+  const minutes = String(Math.floor(remaining / 60) % 60).padStart(2, "0");
+  const secs = String(remaining % 60).padStart(2, "0");
+  remainingValue.textContent = seconds >= 2 && remaining > 0 ? `${hours}:${minutes}:${secs}` : "—";
   const percent = total === 0 ? 0 : (checked / total) * 100;
   progressBar.style.width = `${percent}%`;
   progressValue.textContent = `${percent.toFixed(2)}%`;
@@ -1873,8 +1934,8 @@ function finishComplete() {
   statusText.textContent = "完了";
   statusText.className = "status-pill complete";
   if (foundCandidates.size === 0) {
-    const start = lastSearchConfig?.counterStart;
-    const end = lastSearchConfig?.counterEnd;
+    const start = candidateSearchConfig.counterStart;
+    const end = candidateSearchConfig.counterEnd;
     const range = Number.isSafeInteger(start) && Number.isSafeInteger(end)
       ? `${start.toLocaleString("ja-JP")}〜${end.toLocaleString("ja-JP")}`
       : "指定範囲";
@@ -1909,6 +1970,7 @@ function finishWithError(message) {
 }
 
 function cleanupAfterRun() {
+  remainingValue.textContent = "—";
   window.clearInterval(elapsedTimer);
   elapsedTimer = null;
   updateElapsed();
@@ -1933,9 +1995,12 @@ function resetResults() {
 }
 
 async function selectCandidate(candidate) {
-  if (!lastSearchConfig) return;
+  if (!candidateSearchConfig) return;
 
-  setStateFromBonus(candidate.seed, candidate.counter, "検索結果", true);
+  if (saveState.baseSeed !== null && saveState.baseSeed !== candidate.seed &&
+      !window.confirm(t("別の基準seedに切り替えると、復元ボーナスカウンターが置き換わり、スキルと通常アーティアのカウンターが消えます。切り替えますか？"))) return;
+  lastSearchConfig = candidateSearchConfig;
+  setStateFromBonus(candidate.seed, candidate.counter, "検索結果");
   predictionOrigin.textContent = "0";
   predictionWeaponSelect.value = String(lastSearchConfig.weaponType);
   predictionAttributeSelect.value = String(lastSearchConfig.attributeForce);
@@ -1962,8 +2027,8 @@ async function selectCandidate(candidate) {
     });
   }
   renderComparisonTargets();
+  renderPredictionFilters(snapshotPredictionFilters());
   persistAppState();
-  renderPredictionFilters();
   updatePredictionPoolNote();
   predictionPanel.hidden = false;
   renderCandidates();
@@ -2166,7 +2231,8 @@ async function beginKeepOptimization(target, bonusIds, completedRolls) {
   predictionOrigin.textContent = "0";
   renderComparisonTargets();
   renderBonusOperation();
-  renderPredictionFilters();
+  renderPredictionFilters(snapshotPredictionFilters());
+  persistAppState();
   updatePredictionPoolNote();
   const counterMessage = `復元ボーナスカウンター ${nextCounter.toLocaleString("ja-JP")} を保存しました。`;
   const compositionMessage = `${profileName}の武器構成「${composition}」をEX厳選用に保存しました。`;
@@ -2226,10 +2292,23 @@ function tablePage(items, key) {
   return items.slice(start, end);
 }
 
+function predictionRequirementProblem(requirements) {
+  const categories = predictionIgnoreTier.checked ? requirements : requirements.map(bonusCategoryId);
+  if (categories.filter(id => id === 2).length > 4) return "属性系は合計4枠までです。";
+  if (categories.filter(id => id === 3).length > 2) return "斬れ味・装填系は合計2枠までです。";
+  if (!predictionIgnoreTier.checked && requirements.some(id =>
+    requirements.filter(value => value === id).length > 2
+  )) return "同じ強化段階の同一ボーナスは2枠までです。";
+  return null;
+}
+
 function renderPredictionTable() {
   if (!selectedCandidate) return;
 
   const requirements = snapshotPredictionFilters().filter((value) => value !== null);
+  const problem = predictionRequirementProblem(requirements);
+  if (problem) showPredictionError(problem);
+  else if (predictionRolls.length) hidePredictionError();
   const matchedRolls = predictionRolls.filter((roll) =>
     rollContainsRequirements(roll.bonusIds, requirements),
   );
@@ -2243,12 +2322,17 @@ function renderPredictionTable() {
   }
   predictionStatus.className = "status-pill complete";
 
+  if (problem && predictionMatchesOnly.checked) {
+    predictionRows.replaceChildren();
+    clearTablePager("prediction");
+    return;
+  }
   if (visibleRolls.length === 0) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
     cell.colSpan = 7;
     cell.className = "prediction-empty";
-    cell.textContent = "指定した構成は表示範囲内にありません。表示回数を増やしてください。";
+    cell.textContent = predictionRolls.length >= 10_000 ? forecastLimitMessage : "指定した構成は表示範囲内にありません。表示回数を増やしてください。";
     row.append(cell);
     predictionRows.replaceChildren(row);
     clearTablePager("prediction");
@@ -2930,7 +3014,7 @@ function renderComparisonTable() {
     const cell = document.createElement("td");
     cell.colSpan = 2 + comparisonRollSets.length;
     cell.className = "prediction-empty";
-    cell.textContent = `EXが${minimumExCount}個以上の結果は表示範囲内にありません。表示回数を増やすか最低EX数を下げてください。`;
+    cell.textContent = count >= 10_000 ? forecastLimitMessage : `EXが${minimumExCount}個以上の結果は表示範囲内にありません。表示回数を増やすか最低EX数を下げてください。`;
     row.append(cell);
     comparisonRows.replaceChildren(row);
     clearTablePager("comparison");
@@ -3126,10 +3210,7 @@ async function findSkillPosition() {
     skillStatus.textContent = `スキルカウンター ${selectedSkillCounter.toLocaleString("ja-JP")} を特定`;
     skillStatus.className = "status-pill complete";
   } catch (error) {
-    if (selectedSkillCounter === null) {
-      skillStatus.textContent = "位置未特定";
-      skillStatus.className = "status-pill";
-    }
+    resetSkillSearchFeedback();
     showSkillError(error instanceof Error ? error.message : String(error));
   } finally {
     findSkillPositionButton.disabled = false;
@@ -3309,7 +3390,7 @@ function renderSkillPredictionTable() {
     const cell = document.createElement("td");
     cell.colSpan = 2 + skillPredictionRollSets.length;
     cell.className = "prediction-empty";
-    cell.textContent = "指定したグループ・シリーズ条件に合う結果は表示範囲内にありません。表示回数を増やすか条件を変更してください。";
+    cell.textContent = count >= 10_000 ? forecastLimitMessage : "指定したグループ・シリーズ条件に合う結果は表示範囲内にありません。表示回数を増やすか条件を変更してください。";
     row.append(cell);
     skillPredictionRows.replaceChildren(row);
     clearTablePager("skill");
@@ -3637,7 +3718,9 @@ function renderArtianBaseTable() {
     const cell = document.createElement("td");
     cell.colSpan = 8;
     cell.className = "prediction-empty";
-    cell.textContent = "指定した復元ボーナス構成は表示範囲内にありません。表示する本数を増やすか条件を変更してください。";
+    cell.textContent = artianBasePredictionRolls.length >= 10_000
+      ? "10,000本先まで一致なし。それより先は未検索です。希望条件を見直してください。"
+      : "指定した復元ボーナス構成は表示範囲内にありません。表示する本数を増やすか条件を変更してください。";
     row.append(cell);
     artianBaseRows.replaceChildren(row);
     clearTablePager("artianBase");
